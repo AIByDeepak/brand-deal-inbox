@@ -116,3 +116,5 @@ At **1,000 emails a day**:
 ## AI coding tools
 
 Claude (Anthropic) was used heavily: it wrote the code, tests, held-out emails, first-draft labels and this README from the task brief. The held-out set was used to check that work, and found the bugs above.
+
+I (Deepak) ran the model evaluation myself on Groq with `openai/gpt-oss-120b`. That run showed the misses listed above, including fees written in words and one deal splitting into two. Claude then fixed those two, and I re-ran the evaluation to confirm it.
