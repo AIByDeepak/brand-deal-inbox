@@ -1,14 +1,14 @@
 """Draft replies from templates, for the creator to review. Nothing is sent.
 
 Templates, not a model: a draft must never state a wrong number, leak private
-details or accept something by accident. The creator's email, other clients'
-names and her price floor are never passed in.
+details or accept something by accident. The creator's profile is not passed in,
+and no template prints a flag's text, which can name her other clients.
 """
 from __future__ import annotations
 
 from datetime import date
 
-from .decide import _inr, usage_limit_months
+from .decide import _inr
 
 _LABELS = {
     "instagram_reel": ("Instagram reel", "Instagram reels"),
@@ -38,11 +38,11 @@ def describe(deliverables: list[dict]) -> str:
     return " + ".join(parts)
 
 
-def draft(deal: dict, profile: dict) -> str | None:
+def draft(deal: dict, first_name: str, usage_limit: int) -> str | None:
     action, terms = deal["next_step"], deal["terms"]
     if action in ("report", "ignore"):
         return None
-    me = profile["name"].split()[0]
+    me = first_name
     codes = {f["code"] for f in deal["flags"]}
     asks = [_ASK[m] for m in deal["missing"]]
     hello = f"Hi {terms['contact'] or terms['brand'] + ' team'},"
@@ -79,8 +79,11 @@ def draft(deal: dict, profile: dict) -> str | None:
             body.append("My fee includes up to 3 months of paid-ad usage. I can't include perpetual rights or ads run "
                         "from my handle in it. Could we limit usage to 3 months? If you need more, tell me the "
                         "duration and channels and I'll quote for it separately."
-                        .replace("3 months", f"{usage_limit_months(profile)} months"))
-        if "unverified_intermediary" in codes and terms["agency"]:
+                        .replace("3 months", f"{usage_limit} months"))
+        if "unverified_intermediary" in codes and not terms["brand_wrote_directly"]:
+            body.append(f"Before we go further, could you share something from {terms['brand']} confirming that "
+                        f"{terms['agency']} represents them?")
+        elif "unverified_intermediary" in codes and terms["agency"]:
             body.append(f"{terms['agency']} has also written to me about this campaign. Can you confirm they "
                         "represent you? I'll share billing details after that.")
     elif action == "accept":
@@ -92,6 +95,9 @@ def draft(deal: dict, profile: dict) -> str | None:
             body = [f"Thank you for reaching out. The date you mention ({terms['deadline']:%d %B}) has already passed. "
                     "Is the campaign still running, and if so, what's the new date?"]
             asks = [a for a in asks if a != _ASK["posting date"]]
+        if "unverified_intermediary" in codes and not terms["brand_wrote_directly"]:
+            body.append(f"Could you also share something from {terms['brand']} confirming that {terms['agency']} "
+                        "represents them?")
         if "attachment_unavailable" in codes:
             body.append("I couldn't view the attached brief. Please paste the main points into an email.")
     text = [hello, "", "\n\n".join(body)]

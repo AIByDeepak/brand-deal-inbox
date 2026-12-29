@@ -6,6 +6,7 @@ Both return the same Extraction, and both go through ground(), which drops any
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -51,6 +52,11 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" .,\"'").lower()
 
 
+def _plain(text: str) -> str:
+    """Remove Markdown and HTML control characters, so an email can't break the summary's layout."""
+    return re.sub(r"\s+", " ", re.sub(r"[`\[\]<>|]", " ", text)).strip()
+
+
 def ground(ex: Extraction, email: dict) -> Extraction:
     source = _norm(f"{email['subject']} {email['body']}")
     for key in TEXT_FIELDS:
@@ -65,6 +71,9 @@ def ground(ex: Extraction, email: dict) -> Extraction:
         if value and squash(value) not in haystack:
             ex.warnings.append(f"dropped {key}, not in email: {value[:60]!r}")
             setattr(ex, key, None)
+    for key in (*TEXT_FIELDS, "brand", "contact_name", "agency", "product"):
+        if value := getattr(ex, key):
+            setattr(ex, key, _plain(value) or None)
     return ex
 
 
@@ -162,8 +171,8 @@ class LLMExtractor:
                     raise LLMConfigError("the model API rejected the request. Check LLM_API_KEY, LLM_MODEL and "
                                          f"LLM_BASE_URL in .env. {detail}") from err
                 raise LLMError(f"model API returned {detail}") from err
-            except (urllib.error.URLError, TimeoutError) as err:
-                raise LLMError(f"could not reach {self.base_url}: {err}") from err
+            except (OSError, http.client.HTTPException, ValueError) as err:  # network, or a reply that isn't JSON
+                raise LLMError(f"no usable reply from {self.base_url}: {err}") from err
         raise LLMError("model API kept rate limiting")
 
 

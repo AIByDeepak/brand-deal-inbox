@@ -17,10 +17,11 @@ def run(inbox: list[dict], profile: dict, extractor) -> dict:
             ex = RulesExtractor().extract(email)
         items.append({"email": email, "ex": ex, "signals": signals, "hard": any(s["hard"] for s in signals)})
 
+    first_name, usage_limit = profile["name"].split()[0], decide.usage_limit_months(profile)
     deals = []
     for thread in decide.group(items):
         deal = decide.assess(thread, profile)
-        deal["draft_reply"] = drafts.draft(deal, profile)
+        deal["draft_reply"] = drafts.draft(deal, first_name, usage_limit)
         deals.append(deal)
     deals.sort(key=lambda d: d["last_received"])
     for number, deal in enumerate(deals, 1):

@@ -7,7 +7,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from dealdesk.decide import group
+from dealdesk.decide import assess, group
 from dealdesk.extract import LLMConfigError, LLMExtractor, RulesExtractor, ground
 from dealdesk.parsing import parse_dates, parse_money, parse_usage
 from dealdesk.pipeline import run
@@ -62,11 +62,17 @@ class Parsing(unittest.TestCase):
         self.assertEqual(parse_dates("between 15 and 25 November", received), (date(2026, 11, 15), date(2026, 11, 25)))
         self.assertEqual(parse_dates("by 1 November", received)[1], date(2026, 11, 1))
         self.assertEqual(parse_dates("by January 5", received)[1], date(2027, 1, 5))
+        self.assertEqual(parse_dates("by 01/11/2026", received)[1], date(2026, 11, 1))
+        self.assertEqual(parse_dates("our 5 marketing goals", received), (None, None))
         self.assertEqual(parse_dates("within 2 weeks of delivery", received), (None, None))
 
     def test_usage(self):
         self.assertTrue(parse_usage("perpetual rights, whitelisting")["perpetual"])
-        self.assertEqual(parse_usage("1 year of usage")["months"], 12)
+        for text, months in [("1 year of usage", 12), ("180 days", 6), ("90 days", 3), ("12 weeks", 3), ("six months", 6)]:
+            self.assertEqual(parse_usage(text)["months"], months, text)
+        self.assertTrue(parse_usage("full buyout")["perpetual"])
+        self.assertTrue(parse_usage("organic posts only")["clear"])
+        self.assertFalse(parse_usage("standard usage rights")["clear"])
 
 
 class Decisions(unittest.TestCase):
@@ -76,6 +82,31 @@ class Decisions(unittest.TestCase):
     def test_unknown_product_is_never_accepted(self):
         deal = one(email(GOOD_BODY), Stub(**{**GOOD, "product_category": "unknown"}))
         self.assertEqual(deal["next_step"], "ask_for_details")
+
+    def test_unreadable_terms_are_never_accepted(self):
+        for key, phrase, step in [
+            ("usage_text", "180 days of ad usage", "negotiate"), ("usage_text", "full buyout rights", "negotiate"),
+            ("usage_text", "standard usage rights", "ask_for_details"), ("date_text", "as soon as possible", "ask_for_details"),
+            ("date_text", "by 01/11/2026", "ask_for_details"),
+        ]:
+            mail = email(GOOD_BODY.replace(GOOD[key], phrase))
+            self.assertEqual(one(mail, Stub(**{**GOOD, key: phrase}))["next_step"], step, phrase)
+
+    def test_agency_only_thread(self):
+        mail = email("Sam from Star Agency. " + GOOD_BODY, "sam@star.com")
+        deal = one(mail, Stub(**GOOD, agency="Star Agency", contact_name="Sam"))
+        self.assertEqual(deal["next_step"], "ask_for_details")
+        self.assertIn("Hi Sam", deal["draft_reply"])
+        self.assertNotIn("has also written", deal["draft_reply"])
+
+    def test_less_work_for_less_money_is_not_a_fee_cut(self):
+        def item(n, fee, reels):
+            ex = Extraction(intent="offer", brand="Brand", fee_text=fee, product_category="other",
+                            deliverables=[{"type": "instagram_reel", "quantity": reels}])
+            return {"email": email("x", eid=str(n)), "ex": ex, "hard": False, "signals": []}
+        deal = assess([item(1, "INR 1,00,000", 2), item(2, "INR 30,000", 1)], PROFILE)
+        self.assertNotIn("fee_reduced", [f["code"] for f in deal["flags"]])
+        self.assertEqual(deal["counter_inr"], 40000)
 
     def test_exclusivity_ends(self):
         profile = {**PROFILE, "today": "2027-02-01"}
@@ -138,6 +169,12 @@ class UntrustedInput(unittest.TestCase):
     def test_ai_product_pitch_is_not_injection(self):
         self.assertEqual(scan(email("Our AI assistant reads your PDFs and summarises them.")), [])
 
+    def test_email_cannot_break_the_summary(self):
+        name = "Brand``` [x](http://evil.co)"
+        summary = render(run([email(name + " wants 1 reel")], PROFILE, Stub(brand=name)), PROFILE)
+        self.assertEqual(summary.count("```"), 2)
+        self.assertNotIn("[x]", summary)
+
     def test_links_are_defanged(self):
         self.assertNotIn("http://", render(run(INBOX, PROFILE, RulesExtractor()), PROFILE))
 
@@ -191,6 +228,10 @@ class LLMClient(unittest.TestCase):
         result = run([email(GOOD_BODY)], PROFILE, LLMExtractor(None))
         self.assertEqual(len(result["errors"]), 1)
         self.assertEqual(len(result["deals"]), 1)
+
+    def test_dropped_connection_falls_back(self):
+        os.environ["LLM_BASE_URL"] = "http://127.0.0.1:1"
+        self.assertEqual(len(run([email(GOOD_BODY)], PROFILE, LLMExtractor(None))["errors"]), 1)
 
     def test_bad_key_stops_the_run(self):
         FakeAPI.replies = [(401, "")]

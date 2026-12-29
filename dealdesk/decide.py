@@ -76,13 +76,14 @@ def group(items: list[dict]) -> list[list[dict]]:
 def merge_terms(thread: list[dict], profile: dict) -> dict:
     """Latest stated value wins, field by field. Fee history is kept."""
     rate = usd_rate(profile)
+    direct = next((i for i in thread if not i["ex"].agency), None)  # the brand itself, if it has written
+    lead = (direct or thread[0])["email"]["from"]
     terms: dict = {
-        "brand": None, "contact": None, "contact_email": thread[0]["email"]["from"], "agency": None,
+        "brand": None, "contact": None, "contact_email": lead, "agency": None,
         "product": None, "product_category": "unknown", "deliverables": [], "fee": None, "fee_inr": None,
         "gift_value": None, "payment_type": None, "window_start": None, "deadline": None, "date_text": None,
         "usage": None, "fee_history": [], "fee_unread": None,
     }
-    first_domain = domain_of(thread[0]["email"]["from"])
     for item in thread:
         ex, email = item["ex"], item["email"]
         received = datetime.strptime(email["received_at"][:10], "%Y-%m-%d").date()
@@ -90,14 +91,15 @@ def merge_terms(thread: list[dict], profile: dict) -> dict:
             terms[key] = terms[key] or getattr(ex, key)
         if ex.product_category != "unknown":
             terms["product_category"] = ex.product_category
-        if domain_of(email["from"]) == first_domain and not ex.agency:
+        if domain_of(email["from"]) == domain_of(lead) and not (direct and ex.agency):
             terms["contact"] = ex.contact_name or terms["contact"]
         terms["agency"] = ex.agency or terms["agency"]
         if ex.deliverables:
             terms["deliverables"] = ex.deliverables
         if fee := parse_money(ex.fee_text):
             terms["fee"], terms["fee_inr"] = fee, to_inr(fee, rate)
-            terms["fee_history"].append({"email": email["id"], **fee, "inr": terms["fee_inr"]})
+            terms["fee_history"].append({"email": email["id"], **fee, "inr": terms["fee_inr"],
+                                         "deliverables": terms["deliverables"]})
             terms["fee_unread"] = None
         elif ex.fee_text:
             terms["fee_unread"] = ex.fee_text
@@ -108,7 +110,8 @@ def merge_terms(thread: list[dict], profile: dict) -> dict:
             terms.update(date_text=ex.date_text, window_start=start, deadline=end)
         if usage := parse_usage(ex.usage_text):
             terms["usage"] = usage
-    terms["brand"] = terms["brand"] or first_domain
+    terms["brand"] = terms["brand"] or domain_of(lead)
+    terms["brand_wrote_directly"] = direct is not None
     if terms["fee"]:
         terms["payment_type"] = "cash"
     elif terms["gift_value"] or any(i["ex"].gift_value_text for i in thread):
@@ -203,7 +206,9 @@ def assess(thread: list[dict], profile: dict) -> dict:
         below = True
         flags.append(_flag("below_rate", f"Offer is {_inr(fee)}; your rate for this work is {_inr(total)} "
                            f"({round(100 * (total - fee) / total)}% below)."))
-    history = [h["inr"] for h in terms["fee_history"] if h["inr"] is not None]
+    # Only compare offers for the same work: a lower fee for less work is not a cut.
+    history = [h["inr"] for h in terms["fee_history"]
+               if h["inr"] is not None and h["deliverables"] == terms["deliverables"]]
     if history and history[-1] < max(history):
         flags.append(_flag("fee_reduced", f"They first offered {_inr(max(history))}, then cut it to {_inr(history[-1])} "
                            "for the same work."))
@@ -241,7 +246,7 @@ def assess(thread: list[dict], profile: dict) -> dict:
         flags.append(_flag("unverified_intermediary",
                            f"{terms['agency'] or 'Another sender'} says it represents {terms['brand']}. Check with "
                            f"{terms['brand']} at {terms['contact_email']} before sending GST or bank details."
-                           if len(domains) > 1 else
+                           if terms["brand_wrote_directly"] else
                            f"{terms['agency']} says it represents {terms['brand']}. Verify that before sharing details."))
     if re.search(r"\battach(?:ed|ment)\b", raw, re.I):
         flags.append(_flag("attachment_unavailable", "It mentions an attachment I can't see. Ask for the brief as "
@@ -257,9 +262,10 @@ def assess(thread: list[dict], profile: dict) -> dict:
         missing.append("deliverables")
     if not compensation:
         missing.append("fee")
-    if not terms["date_text"] or impossible:
+    relative = re.search(r"\b(?:within|after|of)\b.*\b(?:deliver|receiv|receipt|sign|approv)", terms["date_text"] or "", re.I)
+    if impossible or not (terms["deadline"] or relative):
         missing.append("posting date")
-    if not usage:
+    if not usage or not usage["clear"]:
         missing.append("usage rights")
     if not terms["deliverables"] or not compensation:
         return finish("needs_more_info", "ask_for_details", f"Could be real, but they haven't told you: {', '.join(missing)}.")

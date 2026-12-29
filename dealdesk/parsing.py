@@ -1,6 +1,7 @@
 """Deterministic parsing of money, dates and usage rights from verbatim text."""
 from __future__ import annotations
 
+import math
 import re
 from datetime import date
 
@@ -76,12 +77,14 @@ def to_inr(money: dict | None, usd_rate: float) -> int | None:
 
 
 _MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_MON = (r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|"
+        r"oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?")
 _ORD = r"(?:st|nd|rd|th)?"
 _RANGE = re.compile(rf"\b(\d{{1,2}}){_ORD}\s*(?:-|–|to|and)\s*(\d{{1,2}}){_ORD}\s+{_MON}", re.I)
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}}){_ORD}\s+(?:of\s+)?{_MON}(?:,?\s+(20\d\d))?", re.I)
 _MONTH_DAY = re.compile(rf"\b{_MON}\s+(\d{{1,2}}){_ORD}\b(?:,?\s+(20\d\d))?", re.I)
 _ISO = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
+_NUMERIC = re.compile(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](20\d\d)\b")  # day first, as in India
 
 
 def _resolve(day: int, month: str, received: date, year: str | None = None) -> date | None:
@@ -104,9 +107,11 @@ def parse_dates(text: str | None, received: date) -> tuple[date | None, date | N
     if m := _RANGE.search(text):
         return _resolve(int(m[1]), m[3], received), _resolve(int(m[2]), m[3], received)
     found = []
-    for m in _ISO.finditer(text):
+    numeric = [(m[1], m[2], m[3]) for m in _ISO.finditer(text)]
+    numeric += [(m[3], m[2], m[1]) for m in _NUMERIC.finditer(text)]
+    for year, month, day in numeric:
         try:
-            found.append(date(int(m[1]), int(m[2]), int(m[3])))
+            found.append(date(int(year), int(month), int(day)))
         except ValueError:
             pass
     found += [_resolve(int(m[1]), m[2], received, m[3]) for m in _DAY_MONTH.finditer(text)]
@@ -118,14 +123,27 @@ def parse_dates(text: str | None, received: date) -> tuple[date | None, date | N
     return (found[0] if len(found) > 1 else None), found[-1]
 
 
+_DAYS = {"day": 1, "week": 7, "month": 30, "year": 360}
+
+
 def parse_usage(text: str | None) -> dict | None:
+    """'clear' is False when rights are mentioned but we can't tell how far they
+    go. Unclear rights are asked about, never treated as acceptable."""
     if not text:
         return None
     low = text.lower()
-    months = re.search(r"(\d+)\s*-?\s*(month|year)", low)
+    months = None
+    if m := re.search(r"\b(\d+|[a-z]+)[\s-]+(day|week|month|year)s?\b", low):
+        count = int(m[1]) if m[1].isdigit() else {"a": 1, "an": 1, **_ONES}.get(m[1])
+        months = math.ceil(count * _DAYS[m[2]] / 30) if count else None
+    perpetual = bool(re.search(r"perpetual|perpetuity|forever|lifetime|unlimited|buy-?\s?out|full (?:usage )?rights|"
+                               r"ownership|in all media", low))
+    whitelisting = bool(re.search(r"whitelist|spark ad|partnership ad|on your handle", low))
+    organic = bool(re.search(r"\borganic\b|\bno (?:paid )?(?:ads?|usage|whitelisting)\b", low))
     return {
         "text": text,
-        "months": int(months[1]) * (12 if months[2] == "year" else 1) if months else None,
-        "perpetual": bool(re.search(r"perpetual|perpetuity|forever|lifetime|unlimited|in all media", low)),
-        "whitelisting": bool(re.search(r"whitelist|spark ad|partnership ad|on your handle", low)),
+        "months": months,
+        "perpetual": perpetual,
+        "whitelisting": whitelisting,
+        "clear": bool(months or perpetual or whitelisting or organic),
     }

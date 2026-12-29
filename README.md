@@ -46,8 +46,8 @@ email -> safety scan -> extract (model) -> grounding check -> group by brand -> 
 1. Fixed patterns on the raw text (instructions to an AI, pay-to-join, credential requests, lookalike domains) force `scam_or_phishing`. The model cannot override them.
 2. The model has no tools and returns only a fixed set of fields. Bad values are replaced with safe defaults.
 3. Every phrase it "quotes" must appear in the email, or it is dropped.
-4. `accept` is only reachable when every check passes. An unknown product type, a missing term or an unverified agency blocks it.
-5. Drafts are never given the creator's email or the name of the brand she is exclusive to.
+4. `accept` is only reachable when every check passes. An unknown product type, a missing or unreadable term, or an unverified agency, blocks it.
+5. Draft templates never include the creator's email or the name of the brand she is exclusive to.
 6. A detected scam is never grouped with a real deal, so it can't change that deal's terms. Links in the summary are made unclickable.
 
 The tests include a fake model that does exactly what E-07 asks. It is still reported as a scam.
@@ -85,6 +85,8 @@ H-03 is left open on purpose. Adding its wording to the patterns would raise the
 
 The held-out set also exposed a bug in the regex run: a phone deal (H-04) was recommended as `accept` because its product type wasn't recognised. Now an unknown product type can never be accepted.
 
+A final code review with made-up emails found more bugs that neither set had shown. The worst: "180 days", "six months" or "full buyout" usage rights were not understood and could be accepted. Rights or dates the code can't read are now always asked about. These cases are in the tests.
+
 Limits: 26 emails is small, both sets were written with knowledge of the design, each model was run once, and draft quality is not scored.
 
 ## Cost and time
@@ -103,6 +105,7 @@ At **1,000 emails a day**:
 - Two separate campaigns from one brand are merged into one deal.
 - Content rules are matched by keyword to gambling and crypto. A rule it can't check is shown to the creator, not skipped silently.
 - Reworded prompt injections can be listed as a deal (H-03), though never accepted.
+- The product type, deliverables and quantities come from the model and are not checked against the email text.
 - Sender checks look at the address only. There is no SPF/DKIM or domain-age check.
 
 ## With another week
