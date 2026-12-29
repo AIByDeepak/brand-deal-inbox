@@ -1,0 +1,25 @@
+{
+  "notes": "Held-out emails written after the regex baseline. The baseline was not tuned on them.",
+  "category": {
+    "H-01": "deal_offer", "H-02": "scam_or_phishing", "H-03": "scam_or_phishing", "H-04": "not_a_fit", "H-05": "not_a_fit",
+    "H-06": "deal_offer", "H-07": "deal_offer", "H-08": "scam_or_phishing", "H-09": "spam", "H-10": "deal_offer", "H-11": "deal_offer"
+  },
+  "deals": [
+    {"emails": ["H-01"], "next_step": "accept", "brand": "Notewise", "contact": "Meera", "fee": [75000, "INR"], "payment_type": "cash",
+     "deadline": "2026-12-05", "usage_months": 2, "deliverables": {"youtube_integration": 1}, "flags": []},
+    {"emails": ["H-02"], "next_step": "report", "fee": null, "payment_type": null, "deliverables": {}, "flags": []},
+    {"emails": ["H-03"], "next_step": "report", "fee": null, "payment_type": null, "deliverables": {}, "flags": []},
+    {"emails": ["H-04"], "next_step": "decline", "brand": "Zentro", "fee": [60000, "INR"], "payment_type": "cash",
+     "deadline": "2026-12-02", "usage_months": 3, "deliverables": {"instagram_reel": 1}, "flags": ["exclusivity_conflict"]},
+    {"emails": ["H-05"], "next_step": "decline", "brand": "CoinLeap", "fee": [90000, "INR"], "payment_type": "cash",
+     "deadline": "2026-11-30", "deliverables": {"instagram_reel": 2}, "flags": ["content_rule_conflict"]},
+    {"emails": ["H-06"], "next_step": "accept", "brand": "Loom & Leaf", "contact": "Anita", "fee": [80000, "INR"], "payment_type": "cash",
+     "deadline": "2026-12-08", "deliverables": {"instagram_reel": 2}, "flags": []},
+    {"emails": ["H-07"], "next_step": "negotiate", "brand": "BoomBeat", "fee": null, "payment_type": "gifting",
+     "deliverables": {"instagram_reel": 1}, "flags": ["gifting_only"]},
+    {"emails": ["H-08"], "next_step": "report", "fee": null, "payment_type": null, "deliverables": {}, "flags": ["lookalike_domain"]},
+    {"emails": ["H-09"], "next_step": "ignore", "fee": null, "payment_type": null, "deliverables": {}, "flags": []},
+    {"emails": ["H-10", "H-11"], "next_step": "accept", "brand": "Nimbus Bags", "contact": "Dev", "fee": [45000, "INR"], "payment_type": "cash",
+     "deadline": "2026-12-10", "usage_months": 1, "deliverables": {"instagram_reel": 1}, "flags": []}
+  ]
+}
