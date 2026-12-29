@@ -71,7 +71,11 @@ def ground(ex: Extraction, email: dict) -> Extraction:
 # --- LLM -------------------------------------------------------------------
 
 class LLMError(RuntimeError):
-    pass
+    """One call failed. The pipeline falls back to the baseline for that email."""
+
+
+class LLMConfigError(Exception):
+    """Wrong key or model name. Every call would fail, so the run stops."""
 
 
 class LLMExtractor:
@@ -84,7 +88,7 @@ class LLMExtractor:
         self.model = os.environ.get("LLM_MODEL", "")
         self.api_key = os.environ.get("LLM_API_KEY", "")
         if not self.model:
-            raise LLMError("LLM_MODEL is not set. Copy .env.example to .env, or use --extractor rules.")
+            raise LLMConfigError("LLM_MODEL is not set. Copy .env.example to .env, or use --extractor rules.")
         self.cache_dir = cache_dir
         self.stats = {"calls": 0, "cached": 0, "prompt_tokens": 0, "completion_tokens": 0, "seconds": 0.0}
 
@@ -153,7 +157,11 @@ class LLMExtractor:
                     wait = float(retry_after) if retry_after.replace(".", "", 1).isdigit() else 2 ** (attempt + 1)
                     time.sleep(min(wait, 60))
                     continue
-                raise LLMError(f"model API returned HTTP {err.code}: {err.read()[:200]!r}") from err
+                detail = f"HTTP {err.code}: {err.read()[:200].decode(errors='replace').strip()}"
+                if err.code in (401, 403, 404):
+                    raise LLMConfigError("the model API rejected the request. Check LLM_API_KEY, LLM_MODEL and "
+                                         f"LLM_BASE_URL in .env. {detail}") from err
+                raise LLMError(f"model API returned {detail}") from err
             except (urllib.error.URLError, TimeoutError) as err:
                 raise LLMError(f"could not reach {self.base_url}: {err}") from err
         raise LLMError("model API kept rate limiting")

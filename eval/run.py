@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from dealdesk.__main__ import load_env  # noqa: E402
-from dealdesk.extract import LLMError, get_extractor  # noqa: E402
+from dealdesk.extract import LLMConfigError, get_extractor  # noqa: E402
 from dealdesk.pipeline import run  # noqa: E402
 
 SETS = {
@@ -76,17 +76,21 @@ def score(result: dict, expected: dict) -> dict:
 
 
 def main() -> int:
+    try:
+        return evaluate()
+    except LLMConfigError as err:
+        print(f"error: {err}\nNo report written.", file=sys.stderr)
+        return 2
+
+
+def evaluate() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--extractor", choices=("llm", "rules"), default="llm")
     parser.add_argument("--no-cache", action="store_true")
     args = parser.parse_args()
     load_env(ROOT / ".env")
     profile, lines, failed = read("data/creator_profile.json"), [], False
-    try:
-        probe = get_extractor(args.extractor)
-    except LLMError as err:
-        print(f"error: {err}", file=sys.stderr)
-        return 2
+    probe = get_extractor(args.extractor)
     lines += [f"# Evaluation: {probe.name} ({probe.model})", ""]
     for title, (inbox_path, expected_path) in SETS.items():
         extractor = get_extractor(args.extractor, not args.no_cache)

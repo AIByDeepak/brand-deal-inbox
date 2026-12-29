@@ -52,7 +52,7 @@ email -> safety scan -> extract (model) -> grounding check -> group by brand -> 
 
 The tests include a fake model that does exactly what E-07 asks. It is still reported as a scam.
 
-**If a model call fails**, that email falls back to the regex baseline and the summary says so.
+**If a model call fails**, that email falls back to the regex baseline and the summary says so. A wrong key or model name stops the run instead.
 
 ## Evaluation
 

@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from .extract import LLMError, get_extractor
+from .extract import LLMConfigError, get_extractor
 from .pipeline import run
 from .summary import render
 
@@ -34,11 +34,10 @@ def main() -> int:
     inbox = json.loads(args.inbox.read_text(encoding="utf-8"))
     profile = json.loads(args.profile.read_text(encoding="utf-8"))
     try:
-        extractor = get_extractor(args.extractor, not args.no_cache)
-    except LLMError as err:
+        result = run(inbox, profile, get_extractor(args.extractor, not args.no_cache))
+    except LLMConfigError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
-    result = run(inbox, profile, extractor)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "results.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False, default=str), encoding="utf-8")

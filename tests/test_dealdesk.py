@@ -7,7 +7,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from dealdesk.extract import LLMExtractor, RulesExtractor, ground
+from dealdesk.extract import LLMConfigError, LLMExtractor, RulesExtractor, ground
 from dealdesk.parsing import parse_dates, parse_money, parse_usage
 from dealdesk.pipeline import run
 from dealdesk.safety import scan
@@ -173,10 +173,15 @@ class LLMClient(unittest.TestCase):
         self.assertEqual(FakeAPI.hits, 3)
 
     def test_failure_falls_back_and_is_reported(self):
-        FakeAPI.replies = [(401, "")]
+        FakeAPI.replies = [(400, "")]
         result = run([email(GOOD_BODY)], PROFILE, LLMExtractor(None))
         self.assertEqual(len(result["errors"]), 1)
         self.assertEqual(len(result["deals"]), 1)
+
+    def test_bad_key_stops_the_run(self):
+        FakeAPI.replies = [(401, "")]
+        with self.assertRaises(LLMConfigError):
+            run([email(GOOD_BODY)], PROFILE, LLMExtractor(None))
 
 
 if __name__ == "__main__":
