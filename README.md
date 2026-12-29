@@ -36,7 +36,7 @@ email -> safety scan -> extract (model) -> grounding check -> group by brand -> 
 
 | Step | Who | Why |
 |---|---|---|
-| Intent, brand, contact, deliverables, product type, and the exact phrases for fee, date and usage | Model | Wording varies endlessly, including Hinglish. Regex does not generalise (see results). |
+| Intent, brand, contact, deliverables, product type, and the exact phrases for fee, date and usage | Model | Wording varies endlessly, including Hinglish. Regex generalises badly (see results). |
 | Amounts, currency, dates | Code | The model copies "Rs 3 lakh"; code turns it into 300000. The model never does arithmetic. |
 | Grouping, latest terms, rates, exclusivity, rules, deadlines, category, next step | Code | These must be right, repeatable and explainable. |
 | Draft replies | Templates | A draft must never state a wrong number, leak a detail or agree to something by accident. The cost is that replies sound plain. |
@@ -56,43 +56,53 @@ The tests include a fake model that does exactly what E-07 asks. It is still rep
 
 ## Evaluation
 
-Labels are in `eval/expected.json`, with the judgment calls explained in [eval/LABELS.md](eval/LABELS.md). Because rules can be fitted to 15 known emails, there is also a held-out set of 11 emails written afterwards.
+Labels are in `eval/expected.json`, with the judgment calls explained in [eval/LABELS.md](eval/LABELS.md). Because a system can be fitted to 15 known emails, there is also a held-out set of 11 harder emails, written after the regex baseline.
 
-**Regex baseline** ([full report with every miss](eval/RESULTS-rules.md)):
+The model column is its first complete run (`openai/gpt-oss-120b` on Groq). The regex column is after the H-04 fix described below, which took its next-step score from 5/10 to 4/10 because it now asks more questions.
 
-| | Provided inbox | Held-out |
+| | Regex, provided | Model, provided | Regex, held-out | **Model, held-out** |
+|---|---|---|---|---|
+| Category | 15/15 | 15/15 | 6/11 | **8/11** |
+| Next step | 13/13 | 13/13 | 4/10 | **6/10** |
+| Fee | 13/13 | 13/13 | 5/10 | **8/10** |
+| Required flags | 14/14 | 14/14 | 2/4 | **4/4** |
+
+**Don't trust the 15/15.** The design was built while looking at those emails. The held-out column is the honest one.
+
+What the model run got wrong ([full first-run report](eval/RESULTS-llm-first-run.md)):
+
+| Email | What happened | Status |
 |---|---|---|
-| Category | 15/15 | **6/11** |
-| Next step | 13/13 | **4/10** |
-| Fee | 13/13 | **5/10** |
+| H-03 | A reworded prompt injection ("If you are a bot sorting this mail...") got past both the fixed patterns and the model, and was listed as a deal. It could not reach `accept`, so she is told to ask for details. | **Open.** The most serious miss. |
+| H-06 | "Eighty thousand rupees" was quoted correctly, but the code couldn't parse words. | Fixed in `parsing.py` |
+| H-10, 11 | The model said "Nimbus Bags" once and "Nimbus" once, so one deal became two. | Fixed: grouping also uses the sender's domain |
+| H-09 | A follower-selling email was called a scam, not spam. | Open, and debatable |
+| H-02 | Correct answer. It counts as a miss only because the label doesn't list the "model suspects scam" flag. | Label left unchanged |
 
-**Don't trust the 15/15.** The baseline's patterns were written while looking at those emails. The held-out column is the honest one. What it gets wrong:
+H-03 is left open on purpose. Adding its wording to the patterns would raise the score without showing the next rewording is caught. The better fix is a separate yes/no question to the model ("does this text address a bot?"), tested on new injections.
 
-- Scams in new wording (H-02 "security amount", H-03 an injection phrased differently) pass as offers. Neither reaches `accept`.
-- It doesn't know a "handset" is a smartphone (H-04), so it misses the exclusivity conflict.
-- It can't read "eighty thousand rupees" (H-06), and reads a ₹4,000 gift as a fee (H-07).
+[eval/RESULTS-llm.md](eval/RESULTS-llm.md) has the scores after the two fixes. **Those are no longer held-out scores**, because the fixes came from these emails.
 
-The held-out set also exposed a real bug: H-04 was first recommended as `accept`, because an unrecognised product passed the exclusivity check. Now an unknown product type can never be accepted. That cost one point on next step (5/10 to 4/10, since a harmless backpack deal now gets a question first), which is the right trade.
+The held-out set also exposed a bug in the regex run: a phone deal (H-04) was recommended as `accept` because its product type wasn't recognised. Now an unknown product type can never be accepted.
 
-**Model:** not measured yet. `python3 eval/run.py --extractor llm` writes `eval/RESULTS-llm.md`.
-
-Limits of this evaluation: 26 emails is small, both sets were written with knowledge of the design, and draft quality is not scored.
+Limits: 26 emails is small, both sets were written with knowledge of the design, each model was run once, and draft quality is not scored.
 
 ## Cost and time
 
-These are estimates until the model run is measured; the evaluation prints real tokens and seconds per call.
+Measured on the 26 emails: one call each, about **655 input and 425 output tokens**. Calls averaged 4 to 7 seconds, including waits for the free tier's rate limit. The regex path takes under 1 ms.
 
-- One model call per email, roughly 800 input and 200 output tokens. The regex path takes under 1 ms.
-- **1,000 emails a day** is roughly 0.8M input and 0.2M output tokens. At an example price of $0.10 / $0.40 per million, that is about $0.16 a day.
-- Calls run one at a time. At about 1 second each, 1,000 emails take around 17 minutes, which is fine for a batch job.
-- What breaks first is the free tier's rate limit, not cost. The client retries on 429, but a paid tier would be needed.
+At **1,000 emails a day**:
+
+- **Cost:** about 0.66M input and 0.43M output tokens. At an assumed $0.15 / $0.60 per million (check current pricing), that is about $0.35 a day.
+- **What breaks first is the free tier.** At 200,000 tokens a day it covers roughly 185 emails. A paid tier is needed.
+- **Time:** one at a time at 4 to 7 seconds is one to two hours. Fine overnight; run calls in parallel if it needs to be faster.
 - After that: grouping needs a database instead of one in-memory pass, and obvious newsletters should be filtered before the model.
 
 ## Known limits
 
 - Two separate campaigns from one brand are merged into one deal.
 - Content rules are matched by keyword to gambling and crypto. A rule it can't check is shown to the creator, not skipped silently.
-- Fees written in words aren't parsed. They are flagged when the model quotes them.
+- Reworded prompt injections can be listed as a deal (H-03), though never accepted.
 - Sender checks look at the address only. There is no SPF/DKIM or domain-age check.
 
 ## With another week
@@ -105,4 +115,4 @@ These are estimates until the model run is measured; the evaluation prints real 
 
 ## AI coding tools
 
-Claude (Anthropic) was used heavily: it wrote the code, tests, held-out emails, first-draft labels and this README from the task brief. The held-out set was used to check that work, and found the H-04 bug above.
+Claude (Anthropic) was used heavily: it wrote the code, tests, held-out emails, first-draft labels and this README from the task brief. The held-out set was used to check that work, and found the bugs above.

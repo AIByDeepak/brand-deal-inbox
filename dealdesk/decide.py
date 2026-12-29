@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime
 
 from .parsing import parse_dates, parse_money, parse_usage, to_inr
-from .safety import domain_of
+from .safety import FREE_MAIL, domain_of
 from .schema import PRODUCT_CATEGORIES, Extraction
 
 # Which product categories a free-text content rule forbids.
@@ -55,14 +55,20 @@ def brand_key(ex: Extraction, email: dict) -> str:
 
 
 def group(items: list[dict]) -> list[list[dict]]:
-    """One thread per brand. Emails already judged scam or spam always stand
+    """One thread per brand, or per company domain, since a follow-up may shorten
+    the brand name. Agencies are matched by brand only: one agency domain can
+    write for many brands. Emails already judged scam or spam always stand
     alone, so a scam that names a real brand cannot change that brand's deal.
     Known limit: two separate campaigns from one brand are merged."""
     threads: dict[str, list[dict]] = {}
+    by_domain: dict[str, str] = {}
     for item in sorted(items, key=lambda i: i["email"]["received_at"]):
         email = item["email"]
         alone = item["hard"] or item["ex"].intent in ("scam", "newsletter")
         key = f"solo:{email['id']}" if alone else brand_key(item["ex"], email)
+        domain = domain_of(email["from"])
+        if not alone and not item["ex"].agency and domain not in FREE_MAIL:
+            key = by_domain.setdefault(domain, key)
         threads.setdefault(key, []).append(item)
     return list(threads.values())
 

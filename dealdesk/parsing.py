@@ -5,7 +5,7 @@ import re
 from datetime import date
 
 _NUM = r"\d[\d,]*(?:\.\d+)?"
-_UNIT = r"(?:k|lakhs?|lacs?|l|crores?|cr)"
+_UNIT = r"(?:k|thousand|lakhs?|lacs?|l|million|crores?|cr)"
 MONEY = re.compile(
     rf"(?P<cur>INR|USD|EUR|GBP|Rs\.?|₹|\$|€|£)\s*(?P<a>{_NUM})\s*(?P<ua>{_UNIT})?\b"
     rf"|\b(?P<b>{_NUM})\s*(?P<ub>{_UNIT})\b"
@@ -17,7 +17,33 @@ _CURRENCY = {
     "usd": "USD", "$": "USD", "dollars": "USD",
     "eur": "EUR", "€": "EUR", "gbp": "GBP", "£": "GBP",
 }
-_MULTIPLIER = {"k": 1_000, "l": 100_000, "c": 10_000_000}
+_MULTIPLIER = {"k": 1_000, "t": 1_000, "l": 100_000, "m": 1_000_000, "c": 10_000_000}
+
+_ONES = {w: n for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen".split())}
+_ONES.update({w: n for n, w in zip(range(20, 100, 10), "twenty thirty forty fifty sixty seventy eighty ninety".split())})
+_SCALES = {"thousand": 1_000, "lakh": 100_000, "lakhs": 100_000, "million": 1_000_000,
+           "crore": 10_000_000, "crores": 10_000_000}
+
+
+def _words_to_number(text: str) -> int | None:
+    """'one lakh twenty thousand' -> 120000. Needs a scale word, so 'one reel' is not money."""
+    total = current = 0
+    scaled = False
+    for word in re.findall(r"[a-z]+", text.lower()):
+        if word in _ONES:
+            current += _ONES[word]
+        elif word == "hundred" and current:
+            current *= 100
+            scaled = True
+        elif word in _SCALES and current:
+            total, current, scaled = total + current * _SCALES[word], 0, True
+        elif scaled and word != "and":
+            break
+        elif word != "and":
+            current = 0
+    return total + current if scaled else None
 
 
 def parse_money(text: str | None) -> dict | None:
@@ -25,7 +51,11 @@ def parse_money(text: str | None) -> dict | None:
     With no currency symbol, INR is assumed and the assumption is recorded."""
     match = MONEY.search(text or "")
     if not match:
-        return None
+        amount = _words_to_number(text or "")
+        if amount is None:
+            return None
+        unit = re.search(r"\b(inr|rs|rupees|usd|dollars)\b", text.lower())
+        return {"amount": amount, "currency": _CURRENCY[unit[1]] if unit else "INR", "currency_assumed": not unit}
     number = match["a"] or match["b"] or match["c"]
     unit = (match["ua"] or match["ub"] or "").lower()
     symbol = (match["cur"] or match["curc"] or "").lower().rstrip(".")

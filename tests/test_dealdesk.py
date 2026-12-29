@@ -7,6 +7,7 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from dealdesk.decide import group
 from dealdesk.extract import LLMConfigError, LLMExtractor, RulesExtractor, ground
 from dealdesk.parsing import parse_dates, parse_money, parse_usage
 from dealdesk.pipeline import run
@@ -48,10 +49,13 @@ class Parsing(unittest.TestCase):
         for text, amount, currency in [
             ("INR 1,20,000", 120000, "INR"), ("Rs 3 lakh", 300000, "INR"), ("25k", 25000, "INR"),
             ("USD 1,200", 1200, "USD"), ("₹1.5 lakh", 150000, "INR"), ("$49", 49, "USD"), ("Rs. 2,999", 2999, "INR"),
+            ("Rs 80 thousand", 80000, "INR"), ("one lakh twenty thousand rupees", 120000, "INR"),
+            ("two hundred dollars", 200, "USD"),
         ]:
             got = parse_money(text)
             self.assertEqual((got["amount"], got["currency"]), (amount, currency), text)
         self.assertIsNone(parse_money("a fair budget"))
+        self.assertIsNone(parse_money("one reel and two stories"))
 
     def test_dates(self):
         received = date(2026, 11, 10)
@@ -86,6 +90,16 @@ class Decisions(unittest.TestCase):
     def test_unenforceable_rule_is_reported(self):
         profile = {**PROFILE, "content_rules": ["No alcohol brands."]}
         self.assertIn("No alcohol", run([email(GOOD_BODY)], profile, Stub(**GOOD))["profile_warnings"][0])
+
+    def _threads(self, *rows):
+        items = [{"email": email("x", sender, eid=str(n)), "ex": Extraction(intent="offer", brand=brand, agency=agency),
+                  "hard": False} for n, (sender, brand, agency) in enumerate(rows)]
+        return len(group(items))
+
+    def test_grouping(self):
+        self.assertEqual(self._threads(("a@acme.com", "Acme Bags", None), ("a@acme.com", "Acme", None)), 1)
+        self.assertEqual(self._threads(("a@gmail.com", "Tea Co", None), ("b@gmail.com", "Rug Co", None)), 2)
+        self.assertEqual(self._threads(("a@agency.com", "Tea Co", "Agency"), ("a@agency.com", "Rug Co", "Agency")), 2)
 
     def test_scam_cannot_join_a_real_thread(self):
         real = email(GOOD_BODY, eid="T-1")
